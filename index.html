@@ -1,0 +1,1364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>System Design Proposal — Online Voting System</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;0,9..40,800;1,9..40,400&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --ink: #0c1929;
+      --ink-2: #1e3a5f;
+      --ink-3: #334155;
+      --teal: #0d9488;
+      --teal-light: #5eead4;
+      --teal-glow: rgba(13, 148, 136, 0.35);
+      --blue: #2563eb;
+      --blue-soft: #dbeafe;
+      --gold: #d4a012;
+      --gold-soft: #fef3c7;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --surface-3: #e8eef5;
+      --border: rgba(15, 40, 71, 0.1);
+      --text: #1e293b;
+      --muted: #64748b;
+      --radius: 16px;
+      --radius-sm: 12px;
+      --shadow-sm: 0 2px 12px rgba(12, 25, 41, 0.06);
+      --shadow: 0 12px 40px rgba(12, 25, 41, 0.1);
+      --shadow-lg: 0 24px 60px rgba(12, 25, 41, 0.16);
+      --sidebar-w: 272px;
+      --header-h: 60px;
+      --gradient-brand: linear-gradient(135deg, #0d9488 0%, #2563eb 50%, #7c3aed 100%);
+    }
+
+    html.dark {
+      --surface: #111827;
+      --surface-2: #0b1220;
+      --surface-3: #1f2937;
+      --border: rgba(255,255,255,0.08);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --ink-3: #cbd5e1;
+      --shadow-sm: 0 2px 12px rgba(0,0,0,0.3);
+      --shadow: 0 12px 40px rgba(0,0,0,0.35);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; scroll-padding-top: calc(var(--header-h) + 24px); }
+
+    body {
+      font-family: 'DM Sans', system-ui, sans-serif;
+      color: var(--text);
+      background: var(--surface-2);
+      line-height: 1.7;
+      font-size: 15px;
+      transition: background 0.35s, color 0.35s;
+    }
+
+    body::before {
+      content: '';
+      position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background:
+        radial-gradient(ellipse 80% 50% at 20% -10%, rgba(13,148,136,0.12), transparent),
+        radial-gradient(ellipse 60% 40% at 90% 10%, rgba(37,99,235,0.1), transparent),
+        radial-gradient(ellipse 50% 30% at 50% 100%, rgba(124,58,237,0.06), transparent);
+    }
+
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: linear-gradient(180deg, var(--teal), var(--blue));
+      border-radius: 99px;
+    }
+
+    @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
+    @keyframes pulse-glow { 0%, 100% { opacity: 0.5; transform: scale(1); } 50% { opacity: 0.85; transform: scale(1.05); } }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(28px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes shimmer { 0% { background-position: -200% center; } 100% { background-position: 200% center; } }
+    @keyframes bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(6px); } }
+
+    .reveal {
+      opacity: 0; transform: translateY(32px);
+      transition: opacity 0.7s cubic-bezier(0.22, 1, 0.36, 1), transform 0.7s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .reveal.visible { opacity: 1; transform: translateY(0); }
+
+    /* ── Progress bar ── */
+    .progress-bar {
+      position: fixed; top: 0; left: 0; height: 3px; z-index: 9999;
+      background: linear-gradient(90deg, var(--teal), var(--blue));
+      width: 0%; transition: width 0.1s linear;
+    }
+
+    /* ── Cover ── */
+    .cover {
+      min-height: 100vh;
+      background: var(--ink);
+      color: #fff;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      position: relative;
+      overflow: hidden;
+      page-break-after: always;
+    }
+
+    @media (max-width: 900px) { .cover { grid-template-columns: 1fr; } }
+
+    .cover-left {
+      display: flex; flex-direction: column; justify-content: center;
+      padding: 4rem 3.5rem;
+      position: relative; z-index: 2;
+    }
+
+    .cover-right {
+      background: linear-gradient(160deg, var(--ink-2) 0%, #0f766e 100%);
+      display: flex; align-items: center; justify-content: center;
+      padding: 3rem;
+      position: relative;
+    }
+
+    .cover-grid {
+      position: absolute; inset: 0;
+      background-image:
+        linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+
+    .cover-orb {
+      position: absolute; border-radius: 50%; filter: blur(80px); pointer-events: none;
+    }
+    .cover-orb-1 { width: 500px; height: 500px; background: var(--teal-glow); top: -120px; right: -120px; animation: pulse-glow 8s ease-in-out infinite; }
+    .cover-orb-2 { width: 380px; height: 380px; background: rgba(37,99,235,0.3); bottom: -80px; left: -80px; animation: pulse-glow 10s ease-in-out infinite 2s; }
+    .cover-orb-3 { width: 200px; height: 200px; background: rgba(124,58,237,0.25); top: 40%; left: 45%; animation: pulse-glow 6s ease-in-out infinite 1s; }
+
+    .cover-visual {
+      position: absolute; right: 8%; top: 50%; transform: translateY(-50%);
+      width: 220px; height: 220px; opacity: 0.12; z-index: 1;
+      animation: float 6s ease-in-out infinite;
+    }
+    @media (max-width: 900px) { .cover-visual { display: none; } }
+
+    .cover h1 {
+      background: linear-gradient(135deg, #fff 30%, var(--teal-light) 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .cover-scroll {
+      position: absolute; bottom: 2rem; left: 50%; transform: translateX(-50%);
+      display: flex; flex-direction: column; align-items: center; gap: 0.35rem;
+      color: rgba(255,255,255,0.45); font-size: 0.72rem; font-weight: 600;
+      letter-spacing: 0.1em; text-transform: uppercase; z-index: 3;
+      animation: bounce 2s ease-in-out infinite;
+    }
+    .cover-scroll span { width: 1px; height: 32px; background: linear-gradient(180deg, var(--teal-light), transparent); }
+
+    .cover-label {
+      display: inline-flex; align-items: center; gap: 0.5rem;
+      font-size: 0.72rem; font-weight: 700; letter-spacing: 0.15em;
+      text-transform: uppercase; color: var(--teal-light);
+      margin-bottom: 1.5rem;
+    }
+    .cover-label::before {
+      content: ''; width: 28px; height: 2px; background: var(--teal);
+    }
+
+    .cover h1.title-text {
+      font-family: 'Fraunces', Georgia, serif;
+      font-size: clamp(2.2rem, 4.5vw, 3.5rem);
+      font-weight: 700; line-height: 1.15;
+      margin-bottom: 0.6rem;
+    }
+
+    .cover .subtitle {
+      font-size: 1.35rem; font-weight: 600;
+      color: rgba(255,255,255,0.9); margin-bottom: 1rem;
+    }
+
+    .cover-pills {
+      display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 2.5rem;
+    }
+    .cover-pill {
+      font-size: 0.78rem; font-weight: 600;
+      padding: 0.35rem 0.9rem; border-radius: 999px;
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.15);
+      color: rgba(255,255,255,0.85);
+    }
+
+    .cover-stats {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem;
+    }
+    @media (max-width: 500px) { .cover-stats { grid-template-columns: 1fr; } }
+
+    .cover-stat {
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: var(--radius-sm);
+      padding: 1.1rem;
+      backdrop-filter: blur(8px);
+      transition: transform 0.3s, border-color 0.3s, background 0.3s;
+    }
+    .cover-stat:hover {
+      transform: translateY(-3px);
+      border-color: rgba(94,234,212,0.4);
+      background: rgba(255,255,255,0.1);
+    }
+    .cover-stat strong {
+      display: block; font-size: 1.5rem; font-weight: 800;
+      color: var(--teal-light); line-height: 1.2;
+    }
+    .cover-stat span { font-size: 0.75rem; color: rgba(255,255,255,0.55); }
+
+    .cover-card {
+      background: rgba(255,255,255,0.97);
+      color: var(--text);
+      border-radius: var(--radius);
+      padding: 2rem;
+      width: 100%; max-width: 400px;
+      box-shadow: var(--shadow-lg), 0 0 0 1px rgba(255,255,255,0.2);
+      position: relative; z-index: 1;
+      animation: fadeUp 0.9s ease 0.2s both;
+    }
+    .cover-card::before {
+      content: ''; position: absolute; inset: -1px; border-radius: inherit; z-index: -1;
+      background: var(--gradient-brand); opacity: 0.35;
+    }
+
+    .cover-card-icon {
+      width: 56px; height: 56px; border-radius: 14px;
+      background: linear-gradient(135deg, var(--teal), #0891b2);
+      display: flex; align-items: center; justify-content: center;
+      margin-bottom: 1.25rem;
+      box-shadow: 0 8px 24px var(--teal-glow);
+    }
+    .cover-card-icon svg { width: 28px; height: 28px; fill: white; }
+
+    .cover-card h3 {
+      font-family: 'Fraunces', serif;
+      font-size: 1.1rem; color: var(--ink); margin-bottom: 1rem;
+    }
+
+    .meta-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 0.55rem 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.84rem;
+    }
+    .meta-row:last-child { border-bottom: none; }
+    .meta-row .k { color: var(--muted); font-weight: 500; }
+    .meta-row .v { font-weight: 600; color: var(--ink); text-align: right; }
+
+  .badge {
+      display: inline-block; font-size: 0.68rem; font-weight: 700;
+      padding: 0.2rem 0.55rem; border-radius: 999px;
+      text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .badge-draft { background: var(--gold-soft); color: #92400e; }
+    .badge-planning { background: var(--blue-soft); color: #1d4ed8; }
+    .badge-high { background: #fee2e2; color: #b91c1c; }
+    .badge-medium { background: #fef3c7; color: #b45309; }
+    .badge-low { background: #dcfce7; color: #15803d; }
+    .badge-critical { background: #7f1d1d; color: #fecaca; }
+
+    /* ── App layout ── */
+    .app { display: flex; min-height: 100vh; }
+
+    .sidebar {
+      width: var(--sidebar-w);
+      background: linear-gradient(180deg, #0a1628 0%, var(--ink) 40%, #0f2847 100%);
+      color: #fff;
+      position: sticky; top: 0;
+      height: 100vh;
+      overflow-y: auto;
+      flex-shrink: 0;
+      padding: 1.5rem 0;
+      display: none;
+      border-right: 1px solid rgba(255,255,255,0.06);
+      box-shadow: 4px 0 24px rgba(0,0,0,0.15);
+    }
+    @media (min-width: 1100px) { .sidebar { display: block; } }
+
+    .sidebar-brand {
+      padding: 0 1.25rem 1.25rem;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      margin-bottom: 1rem;
+    }
+    .sidebar-brand strong {
+      display: block; font-size: 0.95rem; font-weight: 700;
+    }
+    .sidebar-brand span { font-size: 0.72rem; color: rgba(255,255,255,0.45); }
+
+    .sidebar nav a {
+      display: flex; align-items: center; gap: 0.65rem;
+      padding: 0.55rem 1.25rem;
+      color: rgba(255,255,255,0.65);
+      text-decoration: none; font-size: 0.82rem;
+      font-weight: 500;
+      border-left: 3px solid transparent;
+      transition: all 0.2s;
+    }
+    .sidebar nav a:hover,
+    .sidebar nav a.active {
+      color: #fff; background: rgba(255,255,255,0.06);
+      border-left-color: var(--teal-light);
+    }
+    .sidebar nav a .num {
+      font-size: 0.65rem; font-weight: 800;
+      color: var(--teal-light); opacity: 0.7; min-width: 18px;
+    }
+
+    .main { flex: 1; min-width: 0; }
+
+    .topbar {
+      position: sticky; top: 0; z-index: 100;
+      height: var(--header-h);
+      background: rgba(255,255,255,0.72);
+      backdrop-filter: blur(16px) saturate(1.4);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 1.5rem;
+      transition: background 0.35s;
+    }
+    html.dark .topbar { background: rgba(17,24,39,0.85); }
+    .topbar-brand { display: flex; align-items: center; gap: 0.65rem; }
+    .topbar-logo {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: var(--gradient-brand);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1rem; box-shadow: 0 4px 12px var(--teal-glow);
+    }
+    .topbar-title { font-size: 0.88rem; font-weight: 700; color: var(--ink); }
+    html.dark .topbar-title { color: var(--text); }
+    .topbar-actions { display: flex; gap: 0.5rem; }
+    .btn {
+      font-family: inherit; font-size: 0.78rem; font-weight: 600;
+      padding: 0.45rem 1rem; border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface); color: var(--ink);
+      cursor: pointer; transition: all 0.2s;
+    }
+    .btn:hover { background: var(--surface-2); }
+    .btn-primary {
+      background: var(--gradient-brand); color: #fff; border: none;
+      box-shadow: 0 4px 14px var(--teal-glow);
+    }
+    .btn-primary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    .btn-icon { width: 36px; height: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 10px; }
+
+    .fab-top {
+      position: fixed; bottom: 1.75rem; right: 1.75rem; z-index: 200;
+      width: 48px; height: 48px; border-radius: 14px;
+      background: var(--gradient-brand); color: #fff; border: none;
+      box-shadow: var(--shadow-lg); cursor: pointer;
+      font-size: 1.2rem; opacity: 0; pointer-events: none;
+      transform: translateY(12px); transition: all 0.3s;
+    }
+    .fab-top.show { opacity: 1; pointer-events: auto; transform: translateY(0); }
+    .fab-top:hover { transform: translateY(-3px); }
+
+    .content { max-width: 900px; margin: 0 auto; padding: 2rem 1.5rem 4rem; }
+
+    /* ── Sections ── */
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 2rem 2.25rem;
+      margin-bottom: 1.75rem;
+      box-shadow: var(--shadow-sm);
+      position: relative;
+      overflow: hidden;
+      transition: box-shadow 0.35s, border-color 0.35s, transform 0.35s;
+    }
+    section:hover {
+      box-shadow: var(--shadow);
+      border-color: rgba(13,148,136,0.2);
+    }
+    section::before {
+      content: '';
+      position: absolute; top: 0; left: 0; right: 0; height: 4px;
+      background: var(--gradient-brand);
+    }
+    section::after {
+      content: attr(data-num);
+      position: absolute; right: 1rem; top: 0.5rem;
+      font-family: 'Fraunces', serif; font-size: 5.5rem; font-weight: 700;
+      color: var(--ink); opacity: 0.03; line-height: 1; pointer-events: none;
+      user-select: none;
+    }
+    html.dark section::after { opacity: 0.06; color: #fff; }
+
+    .section-head {
+      display: flex; align-items: flex-start; gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+    .section-icon {
+      width: 48px; height: 48px; border-radius: 14px;
+      background: var(--gradient-brand);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1.3rem; flex-shrink: 0;
+      box-shadow: 0 6px 20px var(--teal-glow);
+    }
+    .section-num {
+      font-size: 0.68rem; font-weight: 800;
+      letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--teal);
+    }
+    h2.section-title {
+      font-family: 'Fraunces', Georgia, serif;
+      font-size: 1.5rem; font-weight: 700;
+      color: var(--ink); line-height: 1.25;
+    }
+
+    h3 {
+      font-size: 1rem; font-weight: 700; color: var(--ink-2);
+      margin: 1.75rem 0 0.75rem;
+      display: flex; align-items: center; gap: 0.5rem;
+    }
+    h3::before {
+      content: ''; width: 4px; height: 18px;
+      background: var(--teal); border-radius: 2px;
+    }
+    h4 { font-size: 0.9rem; color: var(--ink-3); margin: 1rem 0 0.5rem; font-weight: 600; }
+
+    p { margin-bottom: 0.9rem; color: var(--ink-3); }
+    ul, ol { margin: 0.5rem 0 1rem 1.25rem; }
+    li { margin-bottom: 0.4rem; color: var(--ink-3); }
+
+    /* ── Cards & grids ── */
+    .stat-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr);
+      gap: 0.85rem; margin: 1.25rem 0;
+    }
+    @media (max-width: 700px) { .stat-grid { grid-template-columns: repeat(2, 1fr); } }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 1.15rem 1rem;
+      text-align: center;
+      transition: transform 0.3s, box-shadow 0.3s;
+      position: relative; overflow: hidden;
+    }
+    .stat-card::before {
+      content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+      background: var(--gradient-brand); transform: scaleX(0); transition: transform 0.35s;
+      transform-origin: left;
+    }
+    .stat-card:hover { transform: translateY(-4px); box-shadow: var(--shadow); }
+    .stat-card:hover::before { transform: scaleX(1); }
+    .stat-card .val {
+      font-size: 1.4rem; font-weight: 800;
+      background: var(--gradient-brand);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+      background-clip: text; line-height: 1.2;
+    }
+    .stat-card .lbl { font-size: 0.72rem; color: var(--muted); font-weight: 600; margin-top: 0.2rem; }
+
+    .dual-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin: 1.25rem 0; }
+    @media (max-width: 640px) { .dual-grid { grid-template-columns: 1fr; } }
+
+    .info-card {
+      border-radius: var(--radius-sm);
+      padding: 1.25rem 1.35rem;
+      border: 1px solid var(--border);
+      position: relative; overflow: hidden;
+    }
+    .info-card::after {
+      content: ''; position: absolute; top: 0; left: 0;
+      width: 4px; height: 100%;
+    }
+    .info-card.obj { background: linear-gradient(135deg, #eff6ff, #f0fdfa); }
+    .info-card.obj::after { background: var(--blue); }
+    .info-card.ben { background: linear-gradient(135deg, #f0fdf4, #ecfdf5); }
+    .info-card.ben::after { background: var(--teal); }
+    .info-card h4 {
+      font-size: 0.75rem; text-transform: uppercase;
+      letter-spacing: 0.08em; color: var(--ink); margin: 0 0 0.75rem;
+    }
+    .info-card ul { margin: 0; padding-left: 1.1rem; }
+    .info-card li { font-size: 0.88rem; }
+
+    .role-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+      gap: 0.75rem; margin: 1rem 0 1.5rem;
+    }
+    .role-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 1rem;
+      text-align: center;
+      transition: all 0.2s;
+    }
+    .role-card:hover {
+      border-color: var(--teal);
+      box-shadow: 0 4px 16px var(--teal-glow);
+      transform: translateY(-2px);
+    }
+    .role-card .emoji { font-size: 1.75rem; margin-bottom: 0.4rem; }
+    .role-card strong { display: block; font-size: 0.88rem; color: var(--ink); }
+    .role-card span { font-size: 0.72rem; color: var(--muted); }
+
+    .scope-chips { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 0.35rem;
+      background: linear-gradient(135deg, var(--ink), var(--ink-2));
+      color: #fff; font-size: 0.78rem; font-weight: 600;
+      padding: 0.45rem 1rem; border-radius: 999px;
+    }
+
+    /* ── Architecture SVG stack ── */
+    .arch-stack { margin: 1.5rem 0; display: flex; flex-direction: column; gap: 0.5rem; }
+    .arch-layer {
+      border-radius: var(--radius-sm);
+      padding: 1rem 1.25rem;
+      display: flex; align-items: center; gap: 1rem;
+      border: 1px solid var(--border);
+      transition: transform 0.2s;
+    }
+    .arch-layer:hover { transform: scale(1.01); }
+    .arch-layer .layer-num {
+      width: 36px; height: 36px; border-radius: 10px;
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 800; font-size: 0.85rem; flex-shrink: 0;
+    }
+    .arch-layer .layer-body strong { display: block; font-size: 0.9rem; color: var(--ink); }
+    .arch-layer .layer-body span { font-size: 0.78rem; color: var(--muted); }
+    .arch-arrow { text-align: center; color: var(--teal); font-size: 1.2rem; line-height: 1; }
+
+    .l1 { background: linear-gradient(90deg, #eff6ff, #fff); }
+    .l1 .layer-num { background: #3b82f6; color: #fff; }
+    .l2 { background: linear-gradient(90deg, #f0fdf4, #fff); }
+    .l2 .layer-num { background: #22c55e; color: #fff; }
+    .l3 { background: linear-gradient(90deg, #fef3c7, #fff); }
+    .l3 .layer-num { background: #f59e0b; color: #fff; }
+    .l4 { background: linear-gradient(90deg, #ede9fe, #fff); }
+    .l4 .layer-num { background: #8b5cf6; color: #fff; }
+    .l5 { background: linear-gradient(90deg, #fce7f3, #fff); }
+    .l5 .layer-num { background: #ec4899; color: #fff; }
+
+    .layer-detail {
+      background: var(--surface-2);
+      border-left: 4px solid var(--teal);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      padding: 1rem 1.15rem; margin-bottom: 0.65rem;
+    }
+    .layer-detail strong { color: var(--ink); display: block; margin-bottom: 0.35rem; font-size: 0.9rem; }
+
+    /* ── Feature blocks ── */
+    .feature-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr);
+      gap: 0.85rem; margin: 1rem 0;
+    }
+    @media (max-width: 640px) { .feature-grid { grid-template-columns: 1fr; } }
+
+    .feature-block {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 1.1rem 1.2rem;
+    }
+    .feature-block .fb-head {
+      display: flex; align-items: center; gap: 0.5rem;
+      font-weight: 700; font-size: 0.88rem; color: var(--ink);
+      margin-bottom: 0.6rem;
+    }
+    .feature-block ul { margin: 0; padding-left: 1.1rem; }
+    .feature-block li { font-size: 0.82rem; margin-bottom: 0.3rem; }
+
+    .principle-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 0.75rem; margin: 1rem 0;
+    }
+    .principle {
+      background: linear-gradient(145deg, #0f172a, #1e3a5f);
+      color: #fff; border-radius: var(--radius-sm);
+      padding: 1rem 1.1rem;
+    }
+    .principle strong { display: block; font-size: 0.85rem; color: var(--teal-light); margin-bottom: 0.3rem; }
+    .principle span { font-size: 0.78rem; color: rgba(255,255,255,0.7); line-height: 1.45; }
+
+    /* ── Tables ── */
+    .table-wrap {
+      overflow-x: auto; margin: 1rem 0;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    thead th {
+      background: var(--ink);
+      color: #fff; text-align: left;
+      padding: 0.75rem 1rem;
+      font-size: 0.72rem; font-weight: 700;
+      letter-spacing: 0.05em; text-transform: uppercase;
+      white-space: nowrap;
+    }
+    tbody td {
+      padding: 0.7rem 1rem;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tbody tr:hover { background: #f8fafc; }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody td:first-child { font-weight: 600; color: var(--ink); }
+
+    /* ── Roadmap timeline ── */
+    .roadmap { margin: 1.25rem 0; position: relative; padding-left: 2rem; }
+    .roadmap::before {
+      content: ''; position: absolute; left: 7px; top: 8px; bottom: 8px;
+      width: 2px; background: linear-gradient(180deg, var(--teal), var(--blue));
+      border-radius: 2px;
+    }
+    .roadmap-item {
+      position: relative; margin-bottom: 1.25rem;
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); padding: 1rem 1.15rem;
+    }
+    .roadmap-item::before {
+      content: ''; position: absolute; left: -1.65rem; top: 1.1rem;
+      width: 12px; height: 12px; border-radius: 50%;
+      background: var(--teal); border: 3px solid var(--surface);
+      box-shadow: 0 0 0 2px var(--teal);
+    }
+    .roadmap-item .phase-tag {
+      font-size: 0.68rem; font-weight: 800;
+      color: var(--teal); text-transform: uppercase; letter-spacing: 0.08em;
+    }
+    .roadmap-item h4 { margin: 0.2rem 0 0.35rem; font-size: 0.95rem; color: var(--ink); }
+    .roadmap-item p { margin: 0; font-size: 0.82rem; color: var(--muted); }
+    .roadmap-item .rm-meta {
+      display: flex; gap: 0.75rem; margin-top: 0.5rem; flex-wrap: wrap;
+    }
+
+    /* ── NFR cards ── */
+    .nfr-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 0.75rem; margin: 1rem 0;
+    }
+    .nfr-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 1rem; background: var(--surface);
+    }
+    .nfr-card .cat { font-size: 0.68rem; font-weight: 800; color: var(--teal); text-transform: uppercase; letter-spacing: 0.06em; }
+    .nfr-card .target { font-size: 1.25rem; font-weight: 800; color: var(--ink); margin: 0.25rem 0; }
+    .nfr-card .req { font-size: 0.8rem; color: var(--muted); }
+    .nfr-card .meas { font-size: 0.72rem; color: var(--muted); margin-top: 0.35rem; padding-top: 0.35rem; border-top: 1px dashed var(--border); }
+
+    /* ── Tech stack pills ── */
+    .tech-grid {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 0.65rem; margin: 1rem 0;
+    }
+    @media (max-width: 640px) { .tech-grid { grid-template-columns: 1fr; } }
+    .tech-item {
+      display: flex; gap: 0.75rem; align-items: flex-start;
+      padding: 0.85rem 1rem;
+      background: var(--surface-2); border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+    }
+    .tech-item .ti-layer {
+      font-size: 0.65rem; font-weight: 800; text-transform: uppercase;
+      color: var(--teal); min-width: 70px;
+    }
+    .tech-item strong { display: block; font-size: 0.85rem; color: var(--ink); }
+    .tech-item span { font-size: 0.78rem; color: var(--muted); }
+
+    /* ── Signatures ── */
+    .signatures {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem;
+      margin-top: 2rem; padding: 1.5rem;
+      background: var(--surface-2); border-radius: var(--radius-sm);
+    }
+    @media (max-width: 640px) { .signatures { grid-template-columns: 1fr; } }
+    .sig-block h4 { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted); }
+    .sig-block .role { font-weight: 700; color: var(--ink); margin: 0.35rem 0 2rem; }
+    .sig-line { border-bottom: 1px solid var(--ink-3); margin-bottom: 0.3rem; }
+    .sig-label { font-size: 0.75rem; color: var(--muted); }
+
+    .doc-footer {
+      text-align: center; font-size: 0.75rem; color: var(--muted);
+      padding: 2rem 0 1rem;
+    }
+
+    html.dark tbody tr:nth-child(even) { background: rgba(255,255,255,0.03); }
+    html.dark tbody tr:hover { background: rgba(13,148,136,0.08); }
+    html.dark .info-card.obj { background: linear-gradient(135deg, rgba(37,99,235,0.12), rgba(13,148,136,0.08)); }
+    html.dark .info-card.ben { background: linear-gradient(135deg, rgba(34,197,94,0.1), rgba(13,148,136,0.06)); }
+    html.dark .feature-block, html.dark .role-card, html.dark .nfr-card, html.dark .tech-item,
+    html.dark .roadmap-item, html.dark .layer-detail, html.dark .mobile-toc, html.dark .trust-bar {
+      background: var(--surface-3);
+    }
+    html.dark .cover-card { background: rgba(30,41,59,0.95); color: var(--text); }
+    html.dark .cover-card h3 { color: var(--text); }
+    html.dark .meta-row .v { color: var(--text); }
+
+    .mobile-toc {
+      display: block; background: var(--surface);
+      border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 1.5rem; margin-bottom: 1.5rem;
+    }
+    @media (min-width: 1100px) { .mobile-toc { display: none; } }
+    .mobile-toc h2 { font-family: 'Fraunces', serif; font-size: 1.1rem; margin-bottom: 0.75rem; }
+    .mobile-toc ol { columns: 2; padding-left: 1.2rem; font-size: 0.82rem; }
+    .mobile-toc a { color: var(--teal); text-decoration: none; }
+    @media (max-width: 500px) { .mobile-toc ol { columns: 1; } }
+
+    .trust-bar {
+      display: flex; flex-wrap: wrap; gap: 1.25rem; justify-content: center;
+      padding: 1.25rem 1.5rem; margin-bottom: 1.75rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow-sm);
+    }
+    .trust-item {
+      display: flex; align-items: center; gap: 0.5rem;
+      font-size: 0.8rem; font-weight: 600; color: var(--muted);
+    }
+    .trust-item .dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--gradient-brand);
+    }
+
+    @media print {
+      .sidebar, .topbar, .progress-bar, .btn, .fab-top, .cover-scroll { display: none !important; }
+      .cover { display: block; min-height: 100vh; }
+      .cover-right { page-break-inside: avoid; }
+      section { box-shadow: none; break-inside: avoid; }
+      body { background: white; }
+      .reveal { opacity: 1 !important; transform: none !important; }
+    }
+  </style>
+</head>
+<body>
+
+  <div class="progress-bar" id="progressBar"></div>
+
+  <!-- ═══ COVER ═══ -->
+  <div class="cover" id="top">
+    <div class="cover-grid"></div>
+    <div class="cover-orb cover-orb-1"></div>
+    <div class="cover-orb cover-orb-2"></div>
+    <div class="cover-orb cover-orb-3"></div>
+    <svg class="cover-visual" viewBox="0 0 200 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <circle cx="100" cy="100" r="90" stroke="white" stroke-width="2" stroke-dasharray="8 6"/>
+      <rect x="55" y="45" width="90" height="110" rx="8" stroke="white" stroke-width="2"/>
+      <line x1="70" y1="75" x2="130" y2="75" stroke="white" stroke-width="2"/>
+      <line x1="70" y1="95" x2="130" y2="95" stroke="white" stroke-width="2"/>
+      <line x1="70" y1="115" x2="110" y2="115" stroke="white" stroke-width="2"/>
+      <circle cx="100" cy="140" r="12" stroke="white" stroke-width="2"/>
+      <path d="M100 128 L100 118 M94 134 L100 128 L106 134" stroke="white" stroke-width="2" stroke-linecap="round"/>
+    </svg>
+
+    <div class="cover-left" style="animation: fadeUp 0.8s ease both">
+      <div class="cover-label">System Design Document</div>
+      <h1 class="title-text">System Design Proposal</h1>
+      <p class="subtitle">Online Voting System (OVS)</p>
+      <div class="cover-pills">
+        <span class="cover-pill">🔒 Secure</span>
+        <span class="cover-pill">👁 Transparent</span>
+        <span class="cover-pill">♿ Accessible</span>
+        <span class="cover-pill">⚡ Reliable</span>
+      </div>
+      <div class="cover-stats">
+        <div class="cover-stat"><strong>99.99%</strong><span>Uptime Target</span></div>
+        <div class="cover-stat"><strong>500K+</strong><span>Concurrent Voters</span></div>
+        <div class="cover-stat"><strong>12 Mo</strong><span>Implementation</span></div>
+      </div>
+    </div>
+
+    <div class="cover-right">
+      <div class="cover-card">
+        <div class="cover-card-icon">
+          <svg viewBox="0 0 24 24"><path d="M18 13V5a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2h2v-2h-2zm-2 0H4V5h12v8zm-4-4H6v2h8V9z"/><path d="M22 17h-2v-2h-2v2h-2v2h2v2h2v-2h2v-2z" opacity=".7"/></svg>
+        </div>
+        <h3>Document Information</h3>
+        <div class="meta-row"><span class="k">Project</span><span class="v">Online Voting System</span></div>
+        <div class="meta-row"><span class="k">Version</span><span class="v">1.0</span></div>
+        <div class="meta-row"><span class="k">Date</span><span class="v">June 2025</span></div>
+        <div class="meta-row"><span class="k">Status</span><span class="v"><span class="badge badge-draft">Draft</span></span></div>
+        <div class="meta-row"><span class="k">Prepared By</span><span class="v">Architecture Team</span></div>
+      </div>
+    </div>
+
+    <a href="#s1" class="cover-scroll" style="text-decoration:none;color:inherit">Scroll<span></span></a>
+  </div>
+
+  <div class="app">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <strong>OVS Proposal</strong>
+        <span>v1.0 · June 2025</span>
+      </div>
+      <nav id="sideNav">
+        <a href="#s1"><span class="num">01</span> Executive Summary</a>
+        <a href="#s2"><span class="num">02</span> Project Overview</a>
+        <a href="#s3"><span class="num">03</span> Stakeholders</a>
+        <a href="#s4"><span class="num">04</span> Architecture</a>
+        <a href="#s5"><span class="num">05</span> Core Features</a>
+        <a href="#s6"><span class="num">06</span> Security</a>
+        <a href="#s7"><span class="num">07</span> Database</a>
+        <a href="#s8"><span class="num">08</span> NFR</a>
+        <a href="#s9"><span class="num">09</span> Deployment</a>
+        <a href="#s10"><span class="num">10</span> Roadmap</a>
+        <a href="#s11"><span class="num">11</span> Risks</a>
+        <a href="#s12"><span class="num">12</span> Tech Stack</a>
+        <a href="#s13"><span class="num">13</span> Conclusion</a>
+      </nav>
+    </aside>
+
+    <div class="main">
+      <header class="topbar">
+        <div class="topbar-brand">
+          <div class="topbar-logo">🗳</div>
+          <span class="topbar-title">Online Voting System — Design Proposal</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="btn btn-icon" id="themeToggle" title="Toggle theme">🌙</button>
+          <button class="btn" onclick="window.scrollTo({top:0,behavior:'smooth'})">↑ Top</button>
+          <button class="btn btn-primary" onclick="window.print()">🖨 Print / PDF</button>
+        </div>
+      </header>
+
+      <div class="content">
+
+        <div class="trust-bar reveal">
+          <div class="trust-item"><span class="dot"></span> End-to-End Encrypted</div>
+          <div class="trust-item"><span class="dot"></span> Blockchain Audit Trail</div>
+          <div class="trust-item"><span class="dot"></span> WCAG 2.1 AA</div>
+          <div class="trust-item"><span class="dot"></span> ISO 27001 Ready</div>
+          <div class="trust-item"><span class="dot"></span> 500K+ Scale</div>
+        </div>
+
+        <nav class="mobile-toc reveal">
+          <h2>Contents</h2>
+          <ol>
+            <li><a href="#s1">Executive Summary</a></li>
+            <li><a href="#s2">Project Overview</a></li>
+            <li><a href="#s3">Stakeholders</a></li>
+            <li><a href="#s4">Architecture</a></li>
+            <li><a href="#s5">Core Features</a></li>
+            <li><a href="#s6">Security</a></li>
+            <li><a href="#s7">Database</a></li>
+            <li><a href="#s8">NFR</a></li>
+            <li><a href="#s9">Deployment</a></li>
+            <li><a href="#s10">Roadmap</a></li>
+            <li><a href="#s11">Risks</a></li>
+            <li><a href="#s12">Tech Stack</a></li>
+            <li><a href="#s13">Conclusion</a></li>
+          </ol>
+        </nav>
+
+        <!-- S1 -->
+        <section id="s1" class="reveal" data-num="01">
+          <div class="section-head">
+            <div class="section-icon">📋</div>
+            <div>
+              <div class="section-num">Section 01</div>
+              <h2 class="section-title">Executive Summary</h2>
+            </div>
+          </div>
+          <p>This proposal outlines the comprehensive system design for an <strong>Online Voting System (OVS)</strong> — a secure, scalable, and transparent digital platform that enables eligible voters to cast their votes electronically while upholding democratic integrity.</p>
+          <p>The OVS addresses long queues, geographic barriers, accessibility issues, and costly manual counting through modern cloud architecture, cryptographic security, and real-time data processing.</p>
+
+          <div class="stat-grid">
+            <div class="stat-card"><div class="val">99.9%</div><div class="lbl">Uptime SLA</div></div>
+            <div class="stat-card"><div class="val">E2E</div><div class="lbl">Encryption</div></div>
+            <div class="stat-card"><div class="val">60%</div><div class="lbl">Cost Reduction</div></div>
+            <div class="stat-card"><div class="val">Real-time</div><div class="lbl">Results</div></div>
+          </div>
+
+          <div class="dual-grid">
+            <div class="info-card obj">
+              <h4>🎯 Key Objectives</h4>
+              <ul>
+                <li>Secure voter authentication</li>
+                <li>Encrypted ballot casting</li>
+                <li>Real-time result aggregation</li>
+                <li>Audit trail &amp; transparency</li>
+                <li>High availability (99.9% uptime)</li>
+              </ul>
+            </div>
+            <div class="info-card ben">
+              <h4>✅ Key Benefits</h4>
+              <ul>
+                <li>Eliminates geographic barriers</li>
+                <li>Reduces operational costs by 60%</li>
+                <li>Instant, accurate results</li>
+                <li>Improved voter accessibility</li>
+                <li>Immutable audit logs</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- S2 -->
+        <section id="s2" class="reveal" data-num="02">
+          <div class="section-head">
+            <div class="section-icon">🎯</div>
+            <div>
+              <div class="section-num">Section 02</div>
+              <h2 class="section-title">Project Overview</h2>
+            </div>
+          </div>
+          <h3>2.1 Problem Statement</h3>
+          <ul>
+            <li>Long physical queues discourage voter turnout</li>
+            <li>Geographic barriers prevent rural and diaspora participation</li>
+            <li>Manual counting is slow, expensive, and error-prone</li>
+            <li>Limited accessibility for voters with disabilities</li>
+            <li>High cost of printing, distribution, and staffing</li>
+            <li>Risk of ballot tampering in paper-based systems</li>
+          </ul>
+          <h3>2.2 Proposed Solution</h3>
+          <p>A cloud-native, end-to-end encrypted platform combining biometric MFA, blockchain audit trails, distributed architecture, and real-time vote aggregation.</p>
+          <h3>2.3 Scope — Election Types</h3>
+          <div class="scope-chips">
+            <span class="chip">🏛 National Elections</span>
+            <span class="chip">🏘 Regional / Local</span>
+            <span class="chip">🏫 Organizational</span>
+            <span class="chip">📊 Referendums &amp; Polls</span>
+          </div>
+        </section>
+
+        <!-- S3 -->
+        <section id="s3" class="reveal" data-num="03">
+          <div class="section-head">
+            <div class="section-icon">👥</div>
+            <div>
+              <div class="section-num">Section 03</div>
+              <h2 class="section-title">Stakeholders &amp; User Roles</h2>
+            </div>
+          </div>
+          <div class="role-grid">
+            <div class="role-card"><div class="emoji">🗳️</div><strong>Voter</strong><span>Cast &amp; verify vote</span></div>
+            <div class="role-card"><div class="emoji">🏛️</div><strong>Election Admin</strong><span>Manage elections</span></div>
+            <div class="role-card"><div class="emoji">🔍</div><strong>Auditor</strong><span>Monitor &amp; verify</span></div>
+            <div class="role-card"><div class="emoji">⚙️</div><strong>System Admin</strong><span>Technical ops</span></div>
+            <div class="role-card"><div class="emoji">👑</div><strong>Super Admin</strong><span>Full control</span></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Role</th><th>User Type</th><th>Responsibilities</th></tr></thead>
+              <tbody>
+                <tr><td>Voter</td><td>Registered Citizen</td><td>Register, authenticate, cast vote, view results</td></tr>
+                <tr><td>Election Admin</td><td>Government Official</td><td>Create elections, manage candidates, publish results</td></tr>
+                <tr><td>Auditor</td><td>Independent Observer</td><td>Monitor processes, verify logs, audit reports</td></tr>
+                <tr><td>System Admin</td><td>Technical Staff</td><td>System maintenance, security monitoring, backups</td></tr>
+                <tr><td>Super Admin</td><td>Electoral Commission</td><td>Full system control, role management, final certification</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- S4 -->
+        <section id="s4" class="reveal" data-num="04">
+          <div class="section-head">
+            <div class="section-icon">🏗️</div>
+            <div>
+              <div class="section-num">Section 04</div>
+              <h2 class="section-title">System Architecture</h2>
+            </div>
+          </div>
+          <p>Microservices-based, cloud-native architecture designed for horizontal scalability, fault tolerance, and security-by-design.</p>
+
+          <div class="arch-stack">
+            <div class="arch-layer l1"><div class="layer-num">L1</div><div class="layer-body"><strong>Client Layer</strong><span>Web PWA · Mobile iOS/Android · USSD/SMS Gateway</span></div></div>
+            <div class="arch-arrow">↓ TLS 1.3</div>
+            <div class="arch-layer l2"><div class="layer-num">L2</div><div class="layer-body"><strong>API Gateway &amp; Load Balancer</strong><span>NGINX / ALB · Rate Limiting · SSL Termination</span></div></div>
+            <div class="arch-arrow">↓</div>
+            <div class="arch-layer l3"><div class="layer-num">L3</div><div class="layer-body"><strong>Microservices</strong><span>Auth · Voter · Election · Ballot · Counting · Audit · Notify</span></div></div>
+            <div class="arch-arrow">↓</div>
+            <div class="arch-layer l4"><div class="layer-num">L4</div><div class="layer-body"><strong>Data Layer</strong><span>PostgreSQL · Redis · Kafka · S3 · Hyperledger · Elasticsearch</span></div></div>
+            <div class="arch-arrow">↓</div>
+            <div class="arch-layer l5"><div class="layer-num">L5</div><div class="layer-body"><strong>Infrastructure</strong><span>AWS/Azure · Kubernetes · CI/CD · Prometheus · WAF</span></div></div>
+          </div>
+
+          <h3>Microservices Detail</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Service</th><th>Technology</th><th>Responsibility</th></tr></thead>
+              <tbody>
+                <tr><td>Auth Service</td><td>Node.js + JWT + OAuth2</td><td>Login, MFA, session management</td></tr>
+                <tr><td>Voter Service</td><td>Python (FastAPI)</td><td>Voter registration &amp; verification</td></tr>
+                <tr><td>Election Service</td><td>Java (Spring Boot)</td><td>Election creation &amp; management</td></tr>
+                <tr><td>Ballot Service</td><td>Go (Golang)</td><td>Encrypted ballot processing</td></tr>
+                <tr><td>Vote Counting</td><td>Python + Kafka</td><td>Real-time vote aggregation</td></tr>
+                <tr><td>Audit Service</td><td>Hyperledger Fabric</td><td>Blockchain audit trail</td></tr>
+                <tr><td>Notification</td><td>Node.js + Firebase</td><td>SMS, Email, Push alerts</td></tr>
+                <tr><td>Result Service</td><td>Python + Redis</td><td>Result computation &amp; publishing</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- S5 -->
+        <section id="s5" class="reveal" data-num="05">
+          <div class="section-head">
+            <div class="section-icon">⚡</div>
+            <div>
+              <div class="section-num">Section 05</div>
+              <h2 class="section-title">Core Features &amp; Requirements</h2>
+            </div>
+          </div>
+          <div class="feature-grid">
+            <div class="feature-block">
+              <div class="fb-head">📝 5.1 Voter Registration</div>
+              <ul>
+                <li>National ID / Passport verification</li>
+                <li>Biometric enrollment via gov API</li>
+                <li>Real-time eligibility check</li>
+                <li>Digital voter ID generation</li>
+                <li>AI duplicate detection</li>
+              </ul>
+            </div>
+            <div class="feature-block">
+              <div class="fb-head">🔐 5.2 Authentication</div>
+              <ul>
+                <li>MFA: OTP + Biometric + ID</li>
+                <li>Face liveness anti-spoofing</li>
+                <li>Device fingerprinting</li>
+                <li>15-min session timeout</li>
+                <li>Lockout after 3 failures</li>
+              </ul>
+            </div>
+            <div class="feature-block">
+              <div class="fb-head">🗳️ 5.3 Ballot Casting</div>
+              <ul>
+                <li>Personalized constituency ballot</li>
+                <li>One-vote-per-voter constraint</li>
+                <li>Client-side E2E encryption</li>
+                <li>Verifiable ballot receipt</li>
+                <li>One-time ballot token</li>
+              </ul>
+            </div>
+            <div class="feature-block">
+              <div class="fb-head">📊 5.4–5.6 Management &amp; Audit</div>
+              <ul>
+                <li>Election create/configure/pause</li>
+                <li>Real-time tallying &amp; geo breakdown</li>
+                <li>Signed results &amp; public dashboard</li>
+                <li>Blockchain audit trail</li>
+                <li>Anomaly detection post-election</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- S6 -->
+        <section id="s6" class="reveal" data-num="06">
+          <div class="section-head">
+            <div class="section-icon">🛡️</div>
+            <div>
+              <div class="section-num">Section 06</div>
+              <h2 class="section-title">Security Architecture</h2>
+            </div>
+          </div>
+          <div class="principle-grid">
+            <div class="principle"><strong>Voter Anonymity</strong><span>Vote choices decoupled from identity permanently</span></div>
+            <div class="principle"><strong>E2E Encryption</strong><span>Encrypted from client to decryption ceremony</span></div>
+            <div class="principle"><strong>Zero-Trust</strong><span>Every request verified regardless of origin</span></div>
+            <div class="principle"><strong>Immutability</strong><span>Cast votes cannot be altered or deleted</span></div>
+            <div class="principle"><strong>Non-Repudiation</strong><span>Cryptographic proof of all actions</span></div>
+          </div>
+          <h3>6.2 Cryptographic Measures</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Component</th><th>Algorithm</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td>Vote Encryption</td><td>RSA-2048 + AES-256</td><td>Encrypt ballots before transmission</td></tr>
+                <tr><td>Data in Transit</td><td>TLS 1.3</td><td>Secure API communications</td></tr>
+                <tr><td>Data at Rest</td><td>AES-256-GCM</td><td>Encrypt stored voter data</td></tr>
+                <tr><td>Digital Signatures</td><td>ECDSA (P-256)</td><td>Sign results and certificates</td></tr>
+                <tr><td>Password Hashing</td><td>bcrypt (cost=12)</td><td>Secure credential storage</td></tr>
+                <tr><td>Token Auth</td><td>JWT + RS256</td><td>Session &amp; API authentication</td></tr>
+                <tr><td>Threshold Decryption</td><td>ElGamal Threshold</td><td>Multiple key holders required</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <h3>6.3 Threat Mitigation</h3>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Threat</th><th>Mitigation</th></tr></thead>
+              <tbody>
+                <tr><td>DDoS</td><td>AWS Shield Advanced + NGINX rate limiting</td></tr>
+                <tr><td>SQL Injection</td><td>Parameterized queries + ORM</td></tr>
+                <tr><td>XSS / CSRF</td><td>CSP headers + CSRF tokens</td></tr>
+                <tr><td>Bots</td><td>reCAPTCHA v3 + behavioral analysis</td></tr>
+                <tr><td>Insider Threats</td><td>RBAC + admin audit logging</td></tr>
+                <tr><td>MITM</td><td>Certificate pinning in mobile apps</td></tr>
+                <tr><td>Voter Coercion</td><td>Provisional vote override window</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- S7 -->
+        <section id="s7" class="reveal" data-num="07">
+          <div class="section-head">
+            <div class="section-icon">🗄️</div>
+            <div>
+              <div class="section-num">Section 07</div>
+              <h2 class="section-title">Database Design</h2>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Entity</th><th>Key Fields</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td>voters</td><td>voter_id, national_id, name, dob, region</td><td>Registered voter profiles</td></tr>
+                <tr><td>users</td><td>user_id, email, password_hash, mfa_secret</td><td>Authentication credentials</td></tr>
+                <tr><td>elections</td><td>election_id, title, type, start/end_date</td><td>Election metadata</td></tr>
+                <tr><td>candidates</td><td>candidate_id, election_id, name, party</td><td>Candidate information</td></tr>
+                <tr><td>ballots</td><td>ballot_id, encrypted_choice, token_hash</td><td>Encrypted votes (no voter ID)</td></tr>
+                <tr><td>vote_tokens</td><td>token_id, voter_id, election_id, used</td><td>One-time voting tokens</td></tr>
+                <tr><td>audit_logs</td><td>log_id, action, actor_id, hash</td><td>System action records</td></tr>
+                <tr><td>results</td><td>result_id, candidate_id, vote_count</td><td>Aggregated results</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <h3>Key Design Decisions</h3>
+          <ul>
+            <li><strong>Identity Separation:</strong> Ballots store NO voter identifier</li>
+            <li><strong>Partitioning:</strong> By election_id for performance</li>
+            <li><strong>Replication:</strong> PostgreSQL sync primary-replica</li>
+            <li><strong>Backup:</strong> Hourly snapshots, 90-day retention</li>
+          </ul>
+        </section>
+
+        <!-- S8 -->
+        <section id="s8" class="reveal" data-num="08">
+          <div class="section-head">
+            <div class="section-icon">📈</div>
+            <div>
+              <div class="section-num">Section 08</div>
+              <h2 class="section-title">Non-Functional Requirements</h2>
+            </div>
+          </div>
+          <div class="nfr-grid">
+            <div class="nfr-card"><div class="cat">Performance</div><div class="target">&lt; 2 sec</div><div class="req">Vote submission</div><div class="meas">95th percentile</div></div>
+            <div class="nfr-card"><div class="cat">Scalability</div><div class="target">500K+</div><div class="req">Concurrent voters</div><div class="meas">Load test</div></div>
+            <div class="nfr-card"><div class="cat">Availability</div><div class="target">99.99%</div><div class="req">Uptime during voting</div><div class="meas">SLA monitoring</div></div>
+            <div class="nfr-card"><div class="cat">Security</div><div class="target">Zero</div><div class="req">Critical vulnerabilities</div><div class="meas">3rd party audit</div></div>
+            <div class="nfr-card"><div class="cat">Compliance</div><div class="target">GDPR</div><div class="req">ISO 27001 standards</div><div class="meas">Annual cert</div></div>
+            <div class="nfr-card"><div class="cat">Recovery</div><div class="target">&lt; 15 min</div><div class="req">RTO failover</div><div class="meas">DR testing</div></div>
+            <div class="nfr-card"><div class="cat">Accessibility</div><div class="target">WCAG 2.1</div><div class="req">AA compliance</div><div class="meas">Accessibility audit</div></div>
+          </div>
+        </section>
+
+        <!-- S9 -->
+        <section id="s9" class="reveal" data-num="09">
+          <div class="section-head">
+            <div class="section-icon">☁️</div>
+            <div>
+              <div class="section-num">Section 09</div>
+              <h2 class="section-title">Deployment Architecture</h2>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Environment</th><th>Purpose</th></tr></thead>
+              <tbody>
+                <tr><td>DEV</td><td>Development and unit testing</td></tr>
+                <tr><td>STG</td><td>Integration and UAT testing</td></tr>
+                <tr><td>PROD</td><td>Multi-region high-availability</td></tr>
+                <tr><td>DR</td><td>Passive standby in separate region</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <h3>CI/CD Pipeline</h3>
+          <ol>
+            <li>GitHub Actions trigger on commit</li>
+            <li>Unit tests (&gt;85% coverage gate)</li>
+            <li>SAST + DAST + dependency scan</li>
+            <li>Container build, Trivy scan, push to registry</li>
+            <li>Staging deploy + smoke tests</li>
+            <li>Manual approval → Blue-green production deploy</li>
+          </ol>
+        </section>
+
+        <!-- S10 -->
+        <section id="s10" class="reveal" data-num="10">
+          <div class="section-head">
+            <div class="section-icon">🗓️</div>
+            <div>
+              <div class="section-num">Section 10</div>
+              <h2 class="section-title">Implementation Roadmap</h2>
+            </div>
+          </div>
+          <div class="roadmap">
+            <div class="roadmap-item">
+              <div class="phase-tag">Phase 1 · Months 1–2</div>
+              <h4>Planning &amp; Design</h4>
+              <p>Requirements analysis, architecture design, tech stack finalization</p>
+              <div class="rm-meta"><span class="badge badge-planning">Planning</span></div>
+            </div>
+            <div class="roadmap-item">
+              <div class="phase-tag">Phase 2 · Months 3–5</div>
+              <h4>Foundation</h4>
+              <p>Auth service, voter registration, database schema, API gateway</p>
+              <div class="rm-meta"><span class="badge badge-planning">Foundation</span></div>
+            </div>
+            <div class="roadmap-item">
+              <div class="phase-tag">Phase 3 · Months 6–8</div>
+              <h4>Core Features</h4>
+              <p>Ballot casting, encryption, vote counting, election admin panel</p>
+              <div class="rm-meta"><span class="badge badge-planning">Core</span></div>
+            </div>
+            <div class="roadmap-item">
+              <div class="phase-tag">Phase 4 · Months 9–10</div>
+              <h4>Advanced Features</h4>
+              <p>Blockchain audit, results, notifications, public dashboard</p>
+              <div class="rm-meta"><span class="badge badge-planning">Advanced</span></div>
+            </div>
+            <div class="roadmap-item">
+              <div class="phase-tag">Phase 5 · Months 11–12</div>
+              <h4>Testing &amp; Launch</h4>
+              <p>Security audit, pen testing, performance testing, UAT, pilot election</p>
+              <div class="rm-meta"><span class="badge badge-planning">Launch</span></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- S11 -->
+        <section id="s11" class="reveal" data-num="11">
+          <div class="section-head">
+            <div class="section-icon">⚠️</div>
+            <div>
+              <div class="section-num">Section 11</div>
+              <h2 class="section-title">Risk Assessment</h2>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Risk</th><th>Likelihood</th><th>Impact</th><th>Mitigation</th></tr></thead>
+              <tbody>
+                <tr><td>Cyberattack / DDoS</td><td><span class="badge badge-high">High</span></td><td><span class="badge badge-critical">Critical</span></td><td>AWS Shield + WAF + incident response</td></tr>
+                <tr><td>Voter identity fraud</td><td><span class="badge badge-medium">Med</span></td><td><span class="badge badge-high">High</span></td><td>Biometric + AI + gov API</td></tr>
+                <tr><td>Peak downtime</td><td><span class="badge badge-medium">Med</span></td><td><span class="badge badge-critical">Critical</span></td><td>Multi-region + auto-scale + DR</td></tr>
+                <tr><td>Data breach</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-critical">Critical</span></td><td>Encryption + zero-trust + audits</td></tr>
+                <tr><td>Low adoption</td><td><span class="badge badge-high">High</span></td><td><span class="badge badge-medium">Med</span></td><td>USSD/SMS + training + simple UX</td></tr>
+                <tr><td>Legal challenges</td><td><span class="badge badge-medium">Med</span></td><td><span class="badge badge-high">High</span></td><td>Early gov engagement + legal framework</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- S12 -->
+        <section id="s12" class="reveal" data-num="12">
+          <div class="section-head">
+            <div class="section-icon">💻</div>
+            <div>
+              <div class="section-num">Section 12</div>
+              <h2 class="section-title">Technology Stack</h2>
+            </div>
+          </div>
+          <div class="tech-grid">
+            <div class="tech-item"><div class="ti-layer">Frontend</div><div><strong>React / Next.js + TS</strong><span>SSR, fast rendering</span></div></div>
+            <div class="tech-item"><div class="ti-layer">Mobile</div><div><strong>React Native / Flutter</strong><span>Cross-platform native perf</span></div></div>
+            <div class="tech-item"><div class="ti-layer">Gateway</div><div><strong>Kong / AWS API GW</strong><span>Rate limit, auth, routing</span></div></div>
+            <div class="tech-item"><div class="ti-layer">Backend</div><div><strong>Node, Python, Go, Java</strong><span>Best-fit per service</span></div></div>
+            <div class="tech-item"><div class="ti-layer">Database</div><div><strong>PostgreSQL 15+</strong><span>ACID, strong consistency</span></div></div>
+            <div class="tech-item"><div class="ti-layer">Cache</div><div><strong>Redis Cluster</strong><span>Session &amp; vote caching</span></div></div>
+            <div class="tech-item"><div class="ti-layer">Queue</div><div><strong>Apache Kafka</strong><span>Event streaming</span></div></div>
+            <div class="tech-item"><div class="ti-layer">Blockchain</div><div><strong>Hyperledger Fabric</strong><span>Permissioned audit chain</span></div></div>
+            <div class="tech-item"><div class="ti-layer">Orchestration</div><div><strong>Kubernetes (EKS)</strong><span>Auto-scale, self-healing</span></div></div>
+            <div class="tech-item"><div class="ti-layer">Cloud</div><div><strong>AWS + Azure DR</strong><span>Multi-cloud recovery</span></div></div>
+            <div class="tech-item"><div class="ti-layer">Monitoring</div><div><strong>Prometheus + Grafana</strong><span>Full observability</span></div></div>
+          </div>
+        </section>
+
+        <!-- S13 -->
+        <section id="s13" class="reveal" data-num="13">
+          <div class="section-head">
+            <div class="section-icon">✅</div>
+            <div>
+              <div class="section-num">Section 13</div>
+              <h2 class="section-title">Conclusion</h2>
+            </div>
+          </div>
+          <p>The Online Voting System represents a comprehensive, security-first solution for modernizing democratic voting. By leveraging cloud-native technologies, strong cryptography, and microservices architecture, the system handles elections of any scale while maintaining security, transparency, and voter privacy.</p>
+          <p>The 12-month phased plan ensures thorough testing before integration. Upon deployment, OVS will increase participation, reduce costs, eliminate geographic barriers, and deliver instant verifiable results that strengthen public confidence in democracy.</p>
+          <div class="signatures">
+            <div class="sig-block">
+              <h4>Prepared By</h4>
+              <p class="role">System Architecture Team</p>
+              <div class="sig-line"></div><p class="sig-label">Signature</p>
+              <div class="sig-line" style="margin-top:1.5rem"></div><p class="sig-label">Date</p>
+            </div>
+            <div class="sig-block">
+              <h4>Approved By</h4>
+              <p class="role">Electoral Commission Director</p>
+              <div class="sig-line"></div><p class="sig-label">Signature</p>
+              <div class="sig-line" style="margin-top:1.5rem"></div><p class="sig-label">Date</p>
+            </div>
+          </div>
+        </section>
+
+        <p class="doc-footer">Online Voting System — System Design Proposal v1.0 · June 2025 · Confidential</p>
+      </div>
+    </div>
+  </div>
+
+  <button class="fab-top" id="fabTop" title="Back to top">↑</button>
+
+  <script>
+    const bar = document.getElementById('progressBar');
+    const navLinks = document.querySelectorAll('#sideNav a');
+    const sections = [...document.querySelectorAll('section')];
+    const fab = document.getElementById('fabTop');
+    const themeBtn = document.getElementById('themeToggle');
+
+    // Scroll progress + active nav + FAB
+    window.addEventListener('scroll', () => {
+      const h = document.documentElement;
+      const pct = (h.scrollTop / (h.scrollHeight - h.clientHeight)) * 100;
+      bar.style.width = pct + '%';
+      fab.classList.toggle('show', h.scrollTop > 400);
+
+      let current = '';
+      sections.forEach(s => {
+        if (window.scrollY >= s.offsetTop - 140) current = s.id;
+      });
+      navLinks.forEach(a => {
+        a.classList.toggle('active', a.getAttribute('href') === '#' + current);
+      });
+    });
+
+    fab.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+
+    // Reveal on scroll
+    const revealObs = new IntersectionObserver((entries) => {
+      entries.forEach(e => {
+        if (e.isIntersecting) {
+          e.target.classList.add('visible');
+          revealObs.unobserve(e.target);
+        }
+      });
+    }, { threshold: 0.08, rootMargin: '0px 0px -40px 0px' });
+    document.querySelectorAll('.reveal').forEach(el => revealObs.observe(el));
+
+    // Dark mode
+    const saved = localStorage.getItem('ovs-theme');
+    if (saved === 'dark') {
+      document.documentElement.classList.add('dark');
+      themeBtn.textContent = '☀️';
+    }
+    themeBtn.addEventListener('click', () => {
+      const dark = document.documentElement.classList.toggle('dark');
+      themeBtn.textContent = dark ? '☀️' : '🌙';
+      localStorage.setItem('ovs-theme', dark ? 'dark' : 'light');
+    });
+  </script>
+</body>
+</html>
